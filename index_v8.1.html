@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>12-Channel Thermocouple Telemetry (20 Hz)</title>
+    <style>
+        :root {
+            --bg-body: #0d0f14;
+            --bg-panel: #161922;
+            --bg-card: #1e2230;
+            --border: #2a2f42;
+            --text: #f1f5f9;
+            --muted: #8b95a5;
+            --bt-blue: #38bdf8;
+            --sim-purple: #c084fc;
+            --test-amber: #f59e0b;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        html, body { background: var(--bg-body); color: var(--text); width: 100%; height: 100%; overflow: hidden; }
+
+        .app-wrapper { display: flex; flex-direction: column; height: 100vh; padding: 0.75rem; gap: 0.75rem; }
+
+        /* Header */
+        header { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 1.25rem; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; gap: 0.75rem; }
+        .title-group { display: flex; align-items: center; gap: 10px; }
+        .title-group h1 { font-size: clamp(0.95rem, 2vw, 1.2rem); font-weight: 700; text-transform: uppercase; color: #fff; }
+        .badge { font-size: 0.65rem; background: rgba(56, 189, 248, 0.1); color: var(--bt-blue); border: 1px solid rgba(56, 189, 248, 0.3); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+
+        .controls { display: flex; align-items: center; gap: 0.6rem; }
+        .btn { background: var(--bg-card); color: var(--text); border: 1px solid var(--border); padding: 0.5rem 0.9rem; border-radius: 6px; font-weight: 600; font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 6px; user-select: none; transition: background-color 0.2s, border-color 0.2s; }
+        .btn:active { transform: scale(0.96); }
+        .btn-bt { border-color: rgba(56, 189, 248, 0.4); color: var(--bt-blue); background: rgba(56, 189, 248, 0.06); }
+        .btn-sim { border-color: rgba(192, 132, 252, 0.4); color: var(--sim-purple); background: rgba(192, 132, 252, 0.06); }
+        .btn-sim.active { background: var(--sim-purple); color: #0d0f14; border-color: var(--sim-purple); box-shadow: 0 0 12px rgba(192, 132, 252, 0.35); }
+        
+        .btn-test { border-color: rgba(245, 158, 11, 0.4); color: var(--test-amber); background: rgba(245, 158, 11, 0.06); }
+        .btn-test:hover { background: rgba(245, 158, 11, 0.15); }
+        .btn-test.active { background: var(--test-amber); color: #0d0f14; border-color: var(--test-amber); box-shadow: 0 0 12px rgba(245, 158, 11, 0.35); }
+
+        .status-pill { font-size: 0.75rem; padding: 0.4rem 0.75rem; border-radius: 20px; background: #1a202c; border: 1px solid var(--border); color: var(--muted); display: flex; align-items: center; gap: 6px; }
+        .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; }
+        .status-dot.online { background: #34d399; box-shadow: 0 0 8px #34d399; }
+        .status-dot.simulating { background: var(--sim-purple); box-shadow: 0 0 8px var(--sim-purple); }
+
+        /* 12 Channel Grid */
+        .grid-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0.6rem; flex-shrink: 0; max-height: 38vh; overflow-y: auto; contain: content; }
+        .card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 0.65rem 0.75rem; display: flex; flex-direction: column; position: relative; overflow: hidden; contain: content; }
+        .card::before { content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%; background: var(--card-accent, #64748b); }
+        .card-header { display: flex; justify-content: space-between; align-items: center; font-size: 0.7rem; color: var(--muted); font-weight: 700; }
+        .card-value { font-size: clamp(1.2rem, 2vw, 1.5rem); font-weight: 700; font-family: monospace; margin: 0.25rem 0; color: #fff; }
+        .card-unit { font-size: 0.72rem; color: var(--muted); align-self: flex-end; }
+
+        /* Canvas Chart Section */
+        .chart-section { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 1rem; flex: 1; min-height: 220px; display: flex; flex-direction: column; position: relative; }
+        .chart-header { font-size: 0.75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 0.5rem; display: flex; justify-content: space-between; }
+        .chart-wrapper { position: relative; flex: 1; width: 100%; height: 100%; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+
+        @media (max-width: 768px) {
+            html, body { overflow: auto; }
+            .app-wrapper { height: auto; max-height: none; }
+            header { flex-direction: column; align-items: stretch; }
+            .controls { justify-content: space-between; flex-wrap: wrap; }
+            .grid-container { max-height: none; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); }
+            .chart-section { height: 360px; flex: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="app-wrapper">
+        <header>
+            <div class="title-group">
+                <h1>Thermocouple Telemetry</h1>
+                <span class="badge" id="appBadge">12 CH @ 20 Hz</span>
+            </div>
+            <div class="controls">
+                <button id="btBtn" class="btn btn-bt">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg>
+                    <span>Bluetooth</span>
+                </button>
+                <button id="simBtn" class="btn btn-sim">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span id="simBtnText">Simulate 20Hz</span>
+                </button>
+                <button id="testBtn" class="btn btn-test">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    <span id="testBtnText">Start Test</span>
+                </button>
+                <div class="status-pill">
+                    <span id="statusDot" class="status-dot"></span>
+                    <span id="statusText">Offline</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid-container" id="sensorGrid"></div>
+
+        <div class="chart-section">
+            <div class="chart-header">
+                <span id="chartTitle">Thermal Profile</span>
+                <span id="chartSubtext" style="font-size: 0.65rem; color: var(--bt-blue);">Live Buffer</span>
+            </div>
+            <div class="chart-wrapper">
+                <canvas id="telemetryCanvas"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // =========================================================================
+        // 1. CONFIGURATION & CONSTANTS
+        // =========================================================================
+        const CONFIG = {
+            // Hardware & Telemetry
+            CHANNELS: 12,
+            SAMPLE_RATE_HZ: 20,
+            BUFFER_DURATION_SEC: 180, // 3 minutes buffer
+
+            // Test Timer
+            TEST_DURATION_SEC: 5,   // 3 minutes test duration
+            ALARM_DURATION_SEC: 15,  // Industrial audio synthesizer duration
+
+            // Bluetooth Service & Characteristic UUIDs
+            BT_SERVICE_UUID: '0000ffe0-0000-1000-8000-00805f9b34fb',
+            BT_CHARACTERISTIC_UUID: '0000ffe1-0000-1000-8000-00805f9b34fb',
+
+            // Visual Styling
+            COLORS: [
+                '#f87171','#fb923c','#fbbf24','#a3e635',
+                '#34d399','#2dd4bf','#38bdf8','#60a5fa',
+                '#818cf8','#a78bfa','#c084fc','#f472b6'
+            ]
+        };
+
+        // Derived Constants
+        const MAX_SAMPLES = CONFIG.SAMPLE_RATE_HZ * CONFIG.BUFFER_DURATION_SEC;
+
+        // =========================================================================
+        // 2. GLOBAL STATE MANAGEMENT
+        // =========================================================================
+        const state = {
+            // Telemetry Ring Buffer
+            ringBuffer: new Float32Array(CONFIG.CHANNELS * MAX_SAMPLES),
+            ringHead: 0,
+            ringCount: 0,
+            isDirty: false,
+
+            // Hardware & Process States
+            bluetoothDevice: null,
+            simInterval: null,
+            testTimer: null,
+            testSecondsLeft: CONFIG.TEST_DURATION_SEC,
+
+            // Simulation Engine State
+            simBaselines: new Float32Array(CONFIG.CHANNELS).map((_, i) => 150 + i * 25),
+            simData: new Float32Array(CONFIG.CHANNELS),
+
+            // Power Management
+            wakeLock: null,
+
+            // Decoder
+            textDecoder: new TextDecoder(),
+            btBuffer: ''
+        };
+
+        // DOM Element Cache
+        const DOM = {
+            sensorGrid: document.getElementById('sensorGrid'),
+            canvas: document.getElementById('telemetryCanvas'),
+            btBtn: document.getElementById('btBtn'),
+            simBtn: document.getElementById('simBtn'),
+            simBtnText: document.getElementById('simBtnText'),
+            testBtn: document.getElementById('testBtn'),
+            testBtnText: document.getElementById('testBtnText'),
+            statusDot: document.getElementById('statusDot'),
+            statusText: document.getElementById('statusText'),
+            appBadge: document.getElementById('appBadge'),
+            chartTitle: document.getElementById('chartTitle'),
+            chartSubtext: document.getElementById('chartSubtext'),
+            cardValNodes: []
+        };
+
+        // =========================================================================
+        // 3. SCREEN WAKE LOCK MANAGER
+        // =========================================================================
+        async function updateWakeLock() {
+            const isBtActive = state.bluetoothDevice && state.bluetoothDevice.gatt && state.bluetoothDevice.gatt.connected;
+            const isSimActive = state.simInterval !== null;
+            const isTestActive = state.testTimer !== null;
+
+            const shouldLock = isBtActive || isSimActive || isTestActive;
+
+            if (shouldLock) {
+                if ('wakeLock' in navigator && !state.wakeLock) {
+                    try {
+                        state.wakeLock = await navigator.wakeLock.request('screen');
+                        state.wakeLock.addEventListener('release', () => {
+                            state.wakeLock = null;
+                        });
+                    } catch (err) {
+                        console.warn('Wake Lock request failed:', err.name, err.message);
+                    }
+                }
+            } else if (state.wakeLock) {
+                try {
+                    await state.wakeLock.release();
+                } catch (err) {
+                    console.warn('Wake Lock release failed:', err);
+                }
+                state.wakeLock = null;
+            }
+        }
+
+        // Auto re-acquire wake lock if returning to the tab
+        document.addEventListener('visibilitychange', async () => {
+            if (document.visibilityState === 'visible') {
+                await updateWakeLock();
+            }
+        });
+
+        // =========================================================================
+        // 4. UI INITIALIZATION & TELEMETRY INGESTION
+        // =========================================================================
+        function initUI() {
+            DOM.appBadge.textContent = `${CONFIG.CHANNELS} CH @ ${CONFIG.SAMPLE_RATE_HZ} Hz`;
+            DOM.simBtnText.textContent = `Simulate ${CONFIG.SAMPLE_RATE_HZ}Hz`;
+            DOM.chartTitle.textContent = `${Math.round(CONFIG.BUFFER_DURATION_SEC / 60)}-Minute Thermal Profile`;
+            DOM.chartSubtext.textContent = `Live ${MAX_SAMPLES.toLocaleString()} Buffer Points`;
+
+            // Build Sensor Cards
+            DOM.sensorGrid.innerHTML = '';
+            DOM.cardValNodes = [];
+
+            for (let i = 0; i < CONFIG.CHANNELS; i++) {
+                const color = CONFIG.COLORS[i % CONFIG.COLORS.length];
+                const card = document.createElement('div');
+                card.className = 'card';
+                card.style.setProperty('--card-accent', color);
+                card.innerHTML = `
+                    <div class="card-header">
+                        <span>CH-${(i + 1).toString().padStart(2, '0')}</span>
+                        <span style="color:${color};">●</span>
+                    </div>
+                    <div class="card-value" id="val-ch${i}">0.0</div>
+                    <div class="card-unit">°C</div>
+                `;
+                DOM.sensorGrid.appendChild(card);
+                DOM.cardValNodes.push(document.getElementById(`val-ch${i}`));
+            }
+        }
+
+        function pushTelemetryData(dataArray) {
+            for (let c = 0; c < CONFIG.CHANNELS; c++) {
+                state.ringBuffer[c * MAX_SAMPLES + state.ringHead] = dataArray[c];
+                DOM.cardValNodes[c].textContent = dataArray[c].toFixed(1);
+            }
+            state.ringHead = (state.ringHead + 1) % MAX_SAMPLES;
+            if (state.ringCount < MAX_SAMPLES) state.ringCount++;
+            state.isDirty = true;
+        }
+
+        function setUIStatus(text, stateClass) {
+            DOM.statusText.textContent = text;
+            DOM.statusDot.className = 'status-dot ' + (stateClass || '');
+        }
+
+        // =========================================================================
+        // 5. CANVAS RENDER ENGINE
+        // =========================================================================
+        const ctx = DOM.canvas.getContext('2d', { alpha: false });
+        let dpr = window.devicePixelRatio || 1;
+        let cWidth = 0, cHeight = 0;
+
+        function resizeCanvas() {
+            const rect = DOM.canvas.getBoundingClientRect();
+            cWidth = rect.width;
+            cHeight = rect.height;
+            DOM.canvas.width = cWidth * dpr;
+            DOM.canvas.height = cHeight * dpr;
+            ctx.scale(dpr, dpr);
+            state.isDirty = true;
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        function renderGraph() {
+            requestAnimationFrame(renderGraph);
+            if (!state.isDirty || state.ringCount < 2) return;
+            state.isDirty = false;
+
+            const paddingLeft = 40, paddingBottom = 25, paddingTop = 10, paddingRight = 10;
+            const plotW = cWidth - paddingLeft - paddingRight;
+            const plotH = cHeight - paddingTop - paddingBottom;
+
+            // Compute Y-Bounds dynamically across channels
+            let minY = 1000, maxY = -1000;
+            const startIdx = (state.ringCount < MAX_SAMPLES) ? 0 : state.ringHead;
+            
+            for (let c = 0; c < CONFIG.CHANNELS; c++) {
+                const offset = c * MAX_SAMPLES;
+                for (let i = 0; i < state.ringCount; i += 10) {
+                    const v = state.ringBuffer[offset + ((startIdx + i) % MAX_SAMPLES)];
+                    if (v < minY) minY = v;
+                    if (v > maxY) maxY = v;
+                }
+            }
+            minY = Math.floor(minY - 5);
+            maxY = Math.ceil(maxY + 5);
+            const rangeY = (maxY - minY) || 1;
+
+            // Background Fill
+            ctx.fillStyle = '#161922';
+            ctx.fillRect(0, 0, cWidth, cHeight);
+
+            // Draw Axis Grid Lines
+            ctx.strokeStyle = '#2a2f42';
+            ctx.fillStyle = '#8b95a5';
+            ctx.font = '10px sans-serif';
+            ctx.lineWidth = 1;
+
+            const gridSteps = 4;
+            for (let g = 0; g <= gridSteps; g++) {
+                const yVal = minY + (rangeY * (g / gridSteps));
+                const yPos = paddingTop + plotH - (g / gridSteps) * plotH;
+                
+                ctx.beginPath();
+                ctx.moveTo(paddingLeft, yPos);
+                ctx.lineTo(cWidth - paddingRight, yPos);
+                ctx.stroke();
+
+                ctx.fillText(yVal.toFixed(0) + '°C', 5, yPos + 3);
+            }
+
+            // Time Labels
+            const durationMins = (CONFIG.BUFFER_DURATION_SEC / 60).toFixed(1);
+            ctx.fillText(`-${durationMins}m`, paddingLeft, cHeight - 8);
+            ctx.fillText(`-${(durationMins / 2).toFixed(1)}m`, paddingLeft + plotW / 2 - 12, cHeight - 8);
+            ctx.fillText('Live', paddingLeft + plotW - 20, cHeight - 8);
+
+            // Plot Series Lines
+            const stepX = plotW / (MAX_SAMPLES - 1);
+            const xOffset = paddingLeft + (MAX_SAMPLES - state.ringCount) * stepX;
+
+            for (let c = 0; c < CONFIG.CHANNELS; c++) {
+                ctx.strokeStyle = CONFIG.COLORS[c % CONFIG.COLORS.length];
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+
+                const cOffset = c * MAX_SAMPLES;
+                for (let i = 0; i < state.ringCount; i++) {
+                    const idx = (startIdx + i) % MAX_SAMPLES;
+                    const val = state.ringBuffer[cOffset + idx];
+                    const x = xOffset + i * stepX;
+                    const y = paddingTop + plotH - ((val - minY) / rangeY) * plotH;
+
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+        }
+
+        // =========================================================================
+        // 6. TEST TIMER & SYNTHESIZER
+        // =========================================================================
+        function startTest() {
+            state.testSecondsLeft = CONFIG.TEST_DURATION_SEC;
+            DOM.testBtn.classList.add('active');
+            updateTestBtnLabel();
+
+            state.testTimer = setInterval(() => {
+                state.testSecondsLeft--;
+                if (state.testSecondsLeft <= 0) {
+                    stopTest();
+                    playIndustrialSound();
+                    setUIStatus('Test Finished!', 'online');
+                } else {
+                    updateTestBtnLabel();
+                }
+            }, 1000);
+
+            updateWakeLock();
+        }
+
+        function stopTest() {
+            if (state.testTimer) {
+                clearInterval(state.testTimer);
+                state.testTimer = null;
+            }
+            DOM.testBtn.classList.remove('active');
+            DOM.testBtnText.textContent = 'Start Test';
+            updateWakeLock();
+        }
+
+        function updateTestBtnLabel() {
+            const mins = Math.floor(state.testSecondsLeft / 60).toString().padStart(2, '0');
+            const secs = (state.testSecondsLeft % 60).toString().padStart(2, '0');
+            DOM.testBtnText.textContent = `Testing (${mins}:${secs})`;
+        }
+
+        function playIndustrialSound() {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContext) return;
+
+            const audioCtx = new AudioContext();
+            const now = audioCtx.currentTime;
+            const duration = CONFIG.ALARM_DURATION_SEC;
+
+            const masterGain = audioCtx.createGain();
+            masterGain.gain.setValueAtTime(0.35, now);
+            masterGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+            masterGain.connect(audioCtx.destination);
+
+            // Layer 1: Motor Power-Down Sweep
+            const bassOsc = audioCtx.createOscillator();
+            const bassFilter = audioCtx.createBiquadFilter();
+            bassOsc.type = 'sawtooth';
+            bassOsc.frequency.setValueAtTime(120, now);
+            bassOsc.frequency.exponentialRampToValueAtTime(25, now + duration);
+
+            bassFilter.type = 'lowpass';
+            bassFilter.frequency.setValueAtTime(600, now);
+            bassFilter.frequency.exponentialRampToValueAtTime(80, now + duration);
+
+            bassOsc.connect(bassFilter);
+            bassFilter.connect(masterGain);
+            bassOsc.start(now);
+            bassOsc.stop(now + duration);
+
+            // Layer 2: Pulsing Alarm Klaxon
+            [220, 277.18].forEach(freq => {
+                const hornOsc = audioCtx.createOscillator();
+                const hornGain = audioCtx.createGain();
+                
+                hornOsc.type = 'square';
+                hornOsc.frequency.setValueAtTime(freq, now);
+
+                for (let t = 0; t < duration - 1; t += 0.5) {
+                    hornGain.gain.setValueAtTime(0.12, now + t);
+                    hornGain.gain.setValueAtTime(0.01, now + t + 0.3);
+                }
+                hornGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+                hornOsc.connect(hornGain);
+                hornGain.connect(masterGain);
+                hornOsc.start(now);
+                hornOsc.stop(now + duration);
+            });
+
+            // Layer 3: Metallic Noise Resonance Decay
+            const bufferSize = audioCtx.sampleRate * duration;
+            const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                output[i] = Math.random() * 2 - 1;
+            }
+
+            const noiseSource = audioCtx.createBufferSource();
+            const noiseFilter = audioCtx.createBiquadFilter();
+            const noiseGain = audioCtx.createGain();
+
+            noiseSource.buffer = noiseBuffer;
+            noiseFilter.type = 'bandpass';
+            noiseFilter.frequency.setValueAtTime(1200, now);
+            noiseFilter.Q.setValueAtTime(8, now);
+
+            noiseGain.gain.setValueAtTime(0.15, now);
+            noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+            noiseSource.connect(noiseFilter);
+            noiseFilter.connect(noiseGain);
+            noiseGain.connect(masterGain);
+
+            noiseSource.start(now);
+            noiseSource.stop(now + duration);
+        }
+
+        // =========================================================================
+        // 7. SIMULATION ENGINE
+        // =========================================================================
+        function toggleSimulation() {
+            if (state.simInterval) {
+                stopSimulation();
+            } else {
+                startSimulation();
+            }
+            updateWakeLock();
+        }
+
+        function startSimulation() {
+            if (state.bluetoothDevice && state.bluetoothDevice.gatt.connected) {
+                state.bluetoothDevice.gatt.disconnect();
+            }
+            DOM.simBtn.classList.add('active');
+            setUIStatus(`Simulating (${CONFIG.SAMPLE_RATE_HZ} Hz)`, 'simulating');
+            state.simInterval = setInterval(runSimStep, 1000 / CONFIG.SAMPLE_RATE_HZ);
+        }
+
+        function stopSimulation() {
+            if (state.simInterval) {
+                clearInterval(state.simInterval);
+                state.simInterval = null;
+            }
+            DOM.simBtn.classList.remove('active');
+            setUIStatus('Offline', 'offline');
+        }
+
+        function runSimStep() {
+            const nowSec = Date.now() / 1000;
+            for (let c = 0; c < CONFIG.CHANNELS; c++) {
+                state.simBaselines[c] += (Math.random() - 0.49) * 0.3;
+                const wave = Math.sin(nowSec * (c + 1) * 2.5) * 2.0;
+                const jitter = (Math.random() - 0.5) * 0.6;
+                state.simData[c] = Math.max(-10, Math.min(850, state.simBaselines[c] + wave + jitter));
+            }
+            pushTelemetryData(state.simData);
+        }
+
+        // =========================================================================
+        // 8. WEB BLUETOOTH INTEGRATION
+        // =========================================================================
+        const btDataArray = new Float32Array(CONFIG.CHANNELS);
+
+        async function connectBluetooth() {
+            try {
+                if (state.simInterval) stopSimulation();
+                setUIStatus('Connecting...', 'offline');
+
+                state.bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    acceptAllDevices: true,
+                    optionalServices: [CONFIG.BT_SERVICE_UUID]
+                });
+
+                state.bluetoothDevice.addEventListener('gattserverdisconnected', () => {
+                    setUIStatus('Offline', 'offline');
+                    updateWakeLock();
+                });
+
+                const server = await state.bluetoothDevice.gatt.connect();
+                const service = await server.getPrimaryService(CONFIG.BT_SERVICE_UUID);
+                const rxChar = await service.getCharacteristic(CONFIG.BT_CHARACTERISTIC_UUID);
+
+                await rxChar.startNotifications();
+                rxChar.addEventListener('characteristicvaluechanged', handleBTData);
+
+                setUIStatus(`Bluetooth Live (${CONFIG.SAMPLE_RATE_HZ} Hz)`, 'online');
+                await updateWakeLock();
+            } catch (err) {
+                console.error("BT Error:", err);
+                setUIStatus('Offline', 'offline');
+                await updateWakeLock();
+            }
+        }
+
+        function handleBTData(e) {
+            state.btBuffer += state.textDecoder.decode(e.target.value);
+            let pos;
+            while ((pos = state.btBuffer.indexOf('\n')) !== -1) {
+                const line = state.btBuffer.substring(0, pos).trim();
+                state.btBuffer = state.btBuffer.substring(pos + 1);
+                if (!line) continue;
+
+                const parts = line.split(',');
+                if (parts.length === CONFIG.CHANNELS) {
+                    for (let i = 0; i < CONFIG.CHANNELS; i++) {
+                        btDataArray[i] = parseFloat(parts[i]) || 0;
+                    }
+                    pushTelemetryData(btDataArray);
+                }
+            }
+        }
+
+        // =========================================================================
+        // 9. EVENT BINDINGS & APPLICATION START
+        // =========================================================================
+        DOM.btBtn.addEventListener('click', connectBluetooth);
+        DOM.simBtn.addEventListener('click', toggleSimulation);
+        DOM.testBtn.addEventListener('click', () => {
+            if (state.testTimer) stopTest();
+            else startTest();
+        });
+
+        // App Initialization
+        initUI();
+        resizeCanvas();
+        requestAnimationFrame(renderGraph);
+    </script>
+</body>
+</html>
